@@ -1,0 +1,427 @@
+from __future__ import annotations
+
+import threading
+from datetime import datetime, timedelta
+from decimal import Decimal
+from typing import Optional
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.core.errors import BizError
+from app.db.session import SessionLocal
+from app.models import InterviewReport, InterviewSession, Resume, SessionAnswer, User
+from app.services.model import generate as generate_model
+from app.services.model import score as score_model
+from app.services.resume_service import get_current_resume
+
+
+def _now() -> datetime:
+    return datetime.now().replace(microsecond=0)
+
+
+def remaining_seconds(session: InterviewSession) -> int:
+    if session.status == "ready":
+        return int(session.duration_minutes) * 60
+    if not session.deadline_at:
+        return 0
+    return max(0, int((session.deadline_at - _now()).total_seconds()))
+
+
+def ensure_not_timeout(db: Session, session: InterviewSession) -> InterviewSession:
+    if session.status != "in_progress":
+        return session
+    if session.deadline_at and _now() >= session.deadline_at:
+        return finish_session(db, session, timeout=True)
+    return session
+
+
+def question_view(session: InterviewSession, include_points: bool = False) -> Optional[dict]:
+    answers = sorted(session.answers, key=lambda a: a.seq)
+    if not answers:
+        return None
+    idx = min(max(session.current_seq, 1), len(answers)) - 1
+    cur = answers[idx]
+    data = {
+        "uuid": cur.question_uuid,
+        "content": cur.question_content,
+        "type": cur.question_type,
+        "number": cur.seq,
+        "total": session.question_count,
+    }
+    if include_points:
+        data["points"] = cur.answer_points
+    return data
+
+
+def create_interview(
+    db: Session,
+    user: User,
+    *,
+    exam_mode: str,
+    interview_type: str,
+    position: str,
+    difficulty: int,
+    question_count: int,
+    duration_minutes: int,
+    resume_id: Optional[int],
+) -> InterviewSession:
+    if exam_mode not in ("practice", "exam"):
+        raise BizError(40001, "exam_mode 无效")
+    if interview_type not in ("tech", "hr", "mixed"):
+        raise BizError(40001, "interview_type 无效")
+    if difficulty not in (1, 2, 3):
+        raise BizError(40001, "difficulty 无效")
+    if not (5 <= question_count <= 20):
+        raise BizError(40001, "题量须在 5～20")
+    if not (15 <= duration_minutes <= 60):
+        raise BizError(40001, "时长须在 15～60 分钟")
+    if len(position.strip()) < 2:
+        raise BizError(40001, "目标岗位至少 2 个字")
+
+    resume: Optional[Resume] = None
+    if resume_id:
+        resume = db.get(Resume, resume_id)
+        if not resume or resume.user_id != user.id:
+            raise BizError(40401, "简历不存在", 404)
+    else:
+        resume = get_current_resume(db, user)
+    if not resume or resume.status != "completed":
+        raise BizError(40002, "请先上传并成功解析简历后再开始面试")
+
+    session = InterviewSession(
+        user_id=user.id,
+        class_id=user.class_id,
+        resume_id=resume.id,
+        exam_mode=exam_mode,
+        interview_type=interview_type,
+        position=position.strip(),
+        difficulty=difficulty,
+        question_count=question_count,
+        duration_minutes=duration_minutes,
+        input_mode="text",
+        status="generating",
+        current_seq=1,
+        allow_resume=1,
+    )
+    db.add(session)
+    db.commit()
+    db.refresh(session)
+
+    # 出题改为后台异步，接口立即返回 generating
+    threading.Thread(target=_generate_questions_bg, args=(session.id,), daemon=True).start()
+    return session
+
+
+def _generate_questions_bg(session_id: int) -> None:
+    db = SessionLocal()
+    try:
+        session = db.get(InterviewSession, session_id)
+        if not session or session.status != "generating":
+            return
+        resume = db.get(Resume, session.resume_id)
+        if not resume:
+            session.status = "generate_failed"
+            db.commit()
+            return
+        try:
+            questions = generate_model.generate_questions(
+                resume_summary=(resume.parsed_content or {}).get("summary") or resume.parsed_text or "",
+                tech_stack=resume.tech_stack or [],
+                projects=resume.projects or [],
+                position=session.position,
+                interview_type=session.interview_type,
+                difficulty=session.difficulty,
+                question_count=session.question_count,
+            )
+            now = _now()
+            session.questions_generated = questions
+            # 出题完成，等待用户点击「开始作答」后再计时
+            session.status = "ready"
+            session.started_at = None
+            session.deadline_at = None
+            session.current_seq = 1
+            for i, q in enumerate(questions, start=1):
+                db.add(
+                    SessionAnswer(
+                        session_id=session.id,
+                        question_uuid=q["uuid"],
+                        seq=i,
+                        question_content=q["content"],
+                        question_type=q["type"],
+                        answer_points=q.get("points") or "",
+                    )
+                )
+            db.commit()
+        except Exception:  # noqa: BLE001
+            session.status = "generate_failed"
+            db.commit()
+    finally:
+        db.close()
+
+
+def start_answering(db: Session, user: User, session_id: int) -> InterviewSession:
+    """用户确认开始作答：进入 in_progress 并启动倒计时。"""
+    session = _get_owned_session(db, user, session_id)
+    if session.status == "in_progress":
+        return session
+    if session.status != "ready":
+        raise BizError(40002, f"当前状态不可开始作答：{session.status}")
+    now = _now()
+    session.status = "in_progress"
+    session.started_at = now
+    session.deadline_at = now + timedelta(minutes=session.duration_minutes)
+    db.commit()
+    db.refresh(session)
+    return session
+
+
+def assert_can_continue(session: InterviewSession) -> None:
+    """考核模式离开后不可续答。"""
+    if session.exam_mode == "exam" and session.status == "in_progress" and not session.allow_resume:
+        raise BizError(40002, "考核模式不允许中途退出后续答，本场已结束作答")
+
+
+def leave_exam_session(db: Session, user: User, session_id: int) -> InterviewSession:
+    """学员离开考核答题页：禁止续答并自动交卷。"""
+    session = _get_owned_session(db, user, session_id)
+    if session.exam_mode != "exam":
+        return session
+    if session.status != "in_progress":
+        return session
+    session.allow_resume = 0
+    db.commit()
+    return finish_session(db, session, timeout=False)
+
+
+def rescore_session(db: Session, user: User, session_id: int) -> dict:
+    """评分失败后重新触发后台评分。"""
+    session = _get_owned_session(db, user, session_id)
+    if session.status not in ("scoring", "completed", "timeout"):
+        raise BizError(40002, "当前场次状态不可重评")
+    report = db.scalar(select(InterviewReport).where(InterviewReport.session_id == session_id))
+    if not report:
+        raise BizError(40401, "报告不存在", 404)
+    if report.status != "failed":
+        raise BizError(40002, "仅评分失败时可重试")
+    report.status = "scoring"
+    report.summary = None
+    report.suggestions = None
+    # 保留 teacher_comment；timeout 场次保持 timeout
+    if session.status != "timeout":
+        session.status = "scoring"
+    db.commit()
+    threading.Thread(target=_score_session_bg, args=(session.id,), daemon=True).start()
+    return {"session_id": session.id, "status": "scoring"}
+
+
+def submit_answer(db: Session, user: User, session_id: int, question_uuid: str, answer: str) -> dict:
+    session = _get_owned_session(db, user, session_id)
+    session = ensure_not_timeout(db, session)
+    assert_can_continue(session)
+    if session.status != "in_progress":
+        raise BizError(40002, f"当前场次状态不可作答：{session.status}")
+
+    answers = {a.question_uuid: a for a in session.answers}
+    cur = answers.get(question_uuid)
+    if not cur:
+        raise BizError(40401, "题目不存在", 404)
+    if cur.seq != session.current_seq:
+        raise BizError(40002, "请按顺序作答当前题目")
+
+    cur.user_answer = answer
+    cur.answered_at = _now()
+
+    if session.current_seq >= session.question_count:
+        db.commit()
+        session = finish_session(db, session, timeout=False)
+        return {"finished": True, "status": session.status, "remaining_seconds": 0}
+
+    session.current_seq += 1
+    db.commit()
+    db.refresh(session)
+    return {
+        "finished": False,
+        "status": session.status,
+        "remaining_seconds": remaining_seconds(session),
+        "current": question_view(session),
+    }
+
+
+def finish_session(db: Session, session: InterviewSession, timeout: bool = False) -> InterviewSession:
+    if session.status in ("scoring", "completed", "timeout"):
+        return session
+    session.finished_at = _now()
+    # 超时场次状态记为 timeout；正常交卷为 scoring。二者均启动后台评分。
+    session.status = "timeout" if timeout else "scoring"
+    db.commit()
+
+    report = db.scalar(select(InterviewReport).where(InterviewReport.session_id == session.id))
+    if not report:
+        report = InterviewReport(session_id=session.id, status="scoring")
+        db.add(report)
+    else:
+        report.status = "scoring"
+    db.commit()
+
+    threading.Thread(target=_score_session_bg, args=(session.id,), daemon=True).start()
+    db.refresh(session)
+    return session
+
+
+def finish_by_user(db: Session, user: User, session_id: int) -> InterviewSession:
+    session = _get_owned_session(db, user, session_id)
+    session = ensure_not_timeout(db, session)
+    if session.status not in ("in_progress",):
+        if session.status in ("scoring", "completed", "timeout"):
+            return session
+        raise BizError(40002, f"当前状态不可交卷：{session.status}")
+    return finish_session(db, session, timeout=False)
+
+
+def _score_session_bg(session_id: int) -> None:
+    db = SessionLocal()
+    try:
+        session = db.get(InterviewSession, session_id)
+        if not session:
+            return
+        resume = db.get(Resume, session.resume_id)
+        report = db.scalar(select(InterviewReport).where(InterviewReport.session_id == session_id))
+        if not report:
+            report = InterviewReport(session_id=session_id, status="scoring")
+            db.add(report)
+            db.commit()
+            db.refresh(report)
+
+        resume_summary = ""
+        tech_stack = []
+        if resume:
+            resume_summary = (resume.parsed_content or {}).get("summary") or resume.parsed_text or ""
+            tech_stack = resume.tech_stack or []
+
+        dim_acc: dict[str, list[float]] = {}
+        briefs = []
+        scores: list[float] = []
+        for ans in sorted(session.answers, key=lambda a: a.seq):
+            try:
+                result = score_model.score_answer(
+                    resume_summary=resume_summary,
+                    tech_stack=tech_stack,
+                    position=session.position,
+                    question=ans.question_content,
+                    points=ans.answer_points or "",
+                    answer=ans.user_answer or "",
+                    question_type=ans.question_type,
+                )
+                ans.score = Decimal(str(round(result["score"], 2)))
+                feedback = result.get("comment") or ""
+                if result.get("suggestion"):
+                    feedback = f"{feedback}\n建议：{result['suggestion']}".strip()
+                ans.feedback = feedback
+                scores.append(float(ans.score))
+                for k, v in (result.get("dimensions") or {}).items():
+                    try:
+                        dim_acc.setdefault(str(k), []).append(float(v))
+                    except (TypeError, ValueError):
+                        pass
+                briefs.append(
+                    {
+                        "seq": ans.seq,
+                        "type": ans.question_type,
+                        "score": float(ans.score),
+                        "feedback": ans.feedback,
+                    }
+                )
+            except Exception as exc:  # noqa: BLE001
+                ans.feedback = f"单题评分失败：{exc}"
+                ans.score = Decimal("0")
+                briefs.append({"seq": ans.seq, "type": ans.question_type, "score": 0, "feedback": ans.feedback})
+            db.commit()
+
+        total = round(sum(scores) / len(scores), 2) if scores else 0.0
+        dimensions = {k: round(sum(vs) / len(vs), 2) for k, vs in dim_acc.items() if vs}
+        try:
+            summary_data = score_model.summarize_report(
+                resume_summary=resume_summary,
+                position=session.position,
+                total_score=total,
+                answer_briefs=briefs,
+            )
+        except Exception:  # noqa: BLE001
+            summary_data = {"summary": "本场面试已完成。", "suggestions": "请结合逐题点评继续准备。"}
+
+        report.total_score = Decimal(str(total))
+        report.dimension_scores = dimensions
+        report.summary = summary_data.get("summary")
+        report.suggestions = summary_data.get("suggestions")
+        report.status = "completed"
+        # 场次状态：timeout 保持 timeout，否则 completed
+        if session.status != "timeout":
+            session.status = "completed"
+        db.commit()
+    except Exception as exc:  # noqa: BLE001
+        try:
+            report = db.scalar(select(InterviewReport).where(InterviewReport.session_id == session_id))
+            if report:
+                report.status = "failed"
+                report.summary = f"评分失败：{exc}"
+                db.commit()
+        except Exception:  # noqa: BLE001
+            db.rollback()
+    finally:
+        db.close()
+
+
+def _get_owned_session(db: Session, user: User, session_id: int) -> InterviewSession:
+    session = db.get(InterviewSession, session_id)
+    if not session:
+        raise BizError(40401, "面试场次不存在", 404)
+    if user.role == "student" and session.user_id != user.id:
+        raise BizError(40301, "无权限", 403)
+    if user.role == "teacher":
+        student = db.get(User, session.user_id)
+        if not student or not student.class_id:
+            raise BizError(40301, "无权限", 403)
+        from app.models import Class
+
+        clazz = db.get(Class, student.class_id)
+        if not clazz or clazz.teacher_id != user.id:
+            raise BizError(40301, "无权限", 403)
+    return session
+
+
+def get_report(db: Session, user: User, session_id: int) -> dict:
+    session = _get_owned_session(db, user, session_id)
+    session = ensure_not_timeout(db, session)
+    report = db.scalar(select(InterviewReport).where(InterviewReport.session_id == session_id))
+    answers = []
+    for a in sorted(session.answers, key=lambda x: x.seq):
+        item = {
+            "seq": a.seq,
+            "question_content": a.question_content,
+            "question_type": a.question_type,
+            "user_answer": a.user_answer,
+            "score": float(a.score) if a.score is not None else None,
+            "feedback": a.feedback,
+        }
+        # 报告中展示要点
+        if report and report.status == "completed":
+            item["answer_points"] = a.answer_points
+        answers.append(item)
+    return {
+        "session_id": session.id,
+        "session_status": session.status,
+        "exam_mode": session.exam_mode,
+        "interview_type": session.interview_type,
+        "position": session.position,
+        "status": report.status if report else "scoring",
+        "total_score": float(report.total_score) if report and report.total_score is not None else None,
+        "dimension_scores": report.dimension_scores if report else None,
+        "summary": report.summary if report else None,
+        "suggestions": report.suggestions if report else None,
+        "teacher_comment": report.teacher_comment if report else None,
+        "answers": answers,
+        "report_id": report.id if report else None,
+        "allow_resume": bool(getattr(session, "allow_resume", 1)),
+        "can_rescore": bool(report and report.status == "failed"),
+    }
