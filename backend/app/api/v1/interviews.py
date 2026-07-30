@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 from app.core.deps import require_password_ok, require_roles
 from app.core.errors import BizError
 from app.core.response import ok
+from app.core.timeutil import format_cn
 from app.db.session import get_db
 from app.models import Class, InterviewReport, InterviewSession, User
 from app.schemas.common import AnswerSubmit, InterviewCreate, TeacherCommentRequest
@@ -75,7 +76,7 @@ def list_interviews(
                 "status": s.status,
                 "difficulty": s.difficulty,
                 "question_count": s.question_count,
-                "created_at": s.created_at.isoformat(sep=" ", timespec="seconds") if s.created_at else None,
+                "created_at": format_cn(s.created_at),
                 "total_score": float(report.total_score) if report and report.total_score is not None else None,
                 "report_status": report.status if report else None,
                 "allow_resume": bool(getattr(s, "allow_resume", 1)),

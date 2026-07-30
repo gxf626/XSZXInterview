@@ -4,7 +4,7 @@
 
     <h3>基本信息</h3>
     <div class="resume-box" style="margin-bottom: 16px">
-      <p><b>目标岗位：</b>{{ (profilePositions || []).join('、') || '学员尚未在个人资料中填写' }}</p>
+      <p><b>目标岗位：</b>{{ (profilePositions || []).join('、') || '—' }}</p>
     </div>
 
     <h3>简历解析结果</h3>
@@ -27,7 +27,9 @@
     <el-divider />
     <h3>面试记录</h3>
     <el-table :data="items" stripe>
-      <el-table-column prop="id" label="场次ID" width="90" />
+      <el-table-column label="序号" width="70">
+        <template #default="{ $index }">{{ items.length - $index }}</template>
+      </el-table-column>
       <el-table-column prop="position" label="岗位" />
       <el-table-column label="模式" width="90">
         <template #default="{ row }">{{ examModeText(row.exam_mode) }}</template>

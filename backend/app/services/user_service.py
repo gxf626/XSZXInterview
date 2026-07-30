@@ -9,6 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.errors import BizError
+from app.core.timeutil import format_cn
 from app.core.security import (
     decrypt_id_card,
     encrypt_id_card,
@@ -341,7 +342,7 @@ def class_student_stats(db: Session, class_id: int) -> list[dict]:
                 "target_positions": get_user_target_positions(s),
                 "practice_count": practice_count,
                 "exam_count": exam_count,
-                "latest_interview_at": latest.created_at.isoformat(sep=" ", timespec="seconds") if latest else None,
+                "latest_interview_at": format_cn(latest.created_at) if latest else None,
             }
         )
     return result

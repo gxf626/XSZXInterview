@@ -17,7 +17,7 @@
             <el-input
               v-model="form.target_positions[idx]"
               maxlength="64"
-              placeholder="如：Java后端开发工程师"
+              placeholder="请输入目标岗位"
             />
             <el-button
               v-if="form.target_positions.length > 1"
@@ -34,9 +34,8 @@
             type="primary"
             @click="addPos"
           >
-            + 添加岗位（还可加 {{ 3 - form.target_positions.length }} 个）
+            + 添加岗位
           </el-button>
-          <div class="tip">请填写 1～3 个意向岗位，开始面试时可直接选用。</div>
         </div>
       </el-form-item>
       <el-form-item>
@@ -113,5 +112,4 @@ onMounted(load)
 <style scoped>
 .pos-list { width: 100%; }
 .pos-row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
-.tip { color: #6b7280; font-size: 12px; margin-top: 6px; line-height: 1.5; }
 </style>

@@ -2,7 +2,6 @@
   <div class="wrap">
     <div class="card">
       <h2>修改密码</h2>
-      <p>首次登录或重置后，请先修改密码再使用系统功能。</p>
       <el-form label-width="90px">
         <el-form-item label="原密码">
           <el-input v-model="form.old_password" type="password" show-password />

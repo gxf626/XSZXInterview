@@ -6,7 +6,7 @@
       type="info"
       show-icon
       :closable="false"
-      title="简历正在后台解析中，请稍候…"
+      title="简历解析中，请稍候…"
       style="margin-bottom: 16px"
     />
     <el-alert
@@ -14,7 +14,7 @@
       type="warning"
       show-icon
       :closable="false"
-      title="请先上传并成功解析简历，才能开始面试"
+      title="请先上传并解析简历后再开始面试"
       style="margin-bottom: 16px"
     />
     <div v-if="resume" class="info" v-loading="resume.status === 'parsing'">
@@ -36,6 +36,7 @@
       <el-upload
         :show-file-list="false"
         :http-request="onUpload"
+        :before-upload="beforeUpload"
         accept=".pdf,.docx,.txt"
         :disabled="uploading || resume?.status === 'parsing'"
       >
@@ -105,13 +106,21 @@ async function load() {
   }
 }
 
+const MAX_RESUME_MB = 10
+
+function beforeUpload(file: File) {
+  const ok = file.size <= MAX_RESUME_MB * 1024 * 1024
+  if (!ok) ElMessage.error(`文件大小不能超过 ${MAX_RESUME_MB}MB`)
+  return ok
+}
+
 async function onUpload(option: any) {
   uploading.value = true
   stopPoll()
   try {
     const res: any = await api.uploadResume(option.file)
     resume.value = res.data
-    ElMessage.success('上传成功，正在后台解析…')
+    ElMessage.success('上传成功')
     if (res.data.status === 'parsing' || res.data.status === 'pending') {
       startPoll(res.data.id)
     } else if (res.data.status === 'completed') {

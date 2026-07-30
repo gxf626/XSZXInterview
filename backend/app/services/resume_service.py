@@ -8,6 +8,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.core.errors import BizError
+from app.core.timeutil import format_cn
 from app.db.session import SessionLocal
 from app.models import Resume, User
 from app.services.model import parse as parse_model
@@ -28,8 +29,8 @@ def resume_to_dict(resume: Resume) -> dict:
         "work_experience": resume.work_experience,
         "summary": (resume.parsed_content or {}).get("summary") if resume.parsed_content else None,
         "error_message": resume.error_message,
-        "created_at": resume.created_at.isoformat(sep=" ", timespec="seconds") if resume.created_at else None,
-        "updated_at": resume.updated_at.isoformat(sep=" ", timespec="seconds") if resume.updated_at else None,
+        "created_at": format_cn(resume.created_at),
+        "updated_at": format_cn(resume.updated_at),
     }
 
 

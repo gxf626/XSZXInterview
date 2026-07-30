@@ -12,7 +12,7 @@ export default defineConfig({
   },
   server: {
     port: 5173,
-    https: true,
+    // HTTPS 由 @vitejs/plugin-basic-ssl 启用；Vite 8 不再接受 https: true
     proxy: {
       '/api': {
         target: 'http://127.0.0.1:8000',

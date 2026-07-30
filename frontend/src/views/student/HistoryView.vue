@@ -5,7 +5,9 @@
       <el-button link type="primary" :loading="loading" @click="load(true)">刷新</el-button>
     </div>
     <el-table :data="items" stripe v-loading="loading && !items.length">
-      <el-table-column prop="id" label="场次ID" width="90" />
+      <el-table-column label="序号" width="70">
+        <template #default="{ $index }">{{ items.length - $index }}</template>
+      </el-table-column>
       <el-table-column prop="position" label="岗位" />
       <el-table-column label="模式" width="90">
         <template #default="{ row }">{{ examModeText(row.exam_mode) }}</template>
@@ -84,9 +86,6 @@ function actionText(row: any) {
 }
 
 function enterSession(row: any) {
-  if (row.status === 'generating') {
-    ElMessage.info('题目仍在生成中，进入后将自动等待…')
-  }
   router.push(`/student/interview/${row.id}`)
 }
 

@@ -40,7 +40,7 @@
       <el-alert
         type="info"
         :closable="false"
-        title="账号=班级名称+姓名拼音首字母；初始密码=身份证后六位。目标岗位由学员在个人资料中自行维护（1～3个）。"
+        title="账号为「班级名称+姓名拼音首字母」，初始密码为身份证后六位。"
       />
       <template #footer>
         <el-button @click="visible=false">取消</el-button>
@@ -53,7 +53,7 @@
         type="info"
         :closable="false"
         style="margin-bottom: 12px"
-        title="请先下载模板，按「序号、姓名、班级、身份证号」填写后上传。账号=班级名称+姓名首字母，密码=身份证后六位。"
+        title="请先下载模板填写后上传。账号与密码规则同添加学员。"
       />
       <div class="import-row">
         <el-button @click="downloadTemplate">下载导入模板</el-button>
@@ -149,7 +149,7 @@ async function create() {
       id_card: form.id_card.trim(),
       phone: form.phone.trim() || undefined,
     })
-    ElMessage.success(`创建成功，账号：${res.data.username}（请线下告知初始密码规则）`)
+    ElMessage.success(`创建成功，账号：${res.data.username}`)
     visible.value = false
     form.real_name = form.phone = form.id_card = ''
     load()
@@ -162,7 +162,7 @@ async function create() {
 async function resetPwd(row: any) {
   await ElMessageBox.confirm('确认重置该学员密码？重置后需学员重新登录并强制改密。', '重置密码')
   await api.patchStudent(row.id, { reset_password: true })
-  ElMessage.success('已重置。请线下告知学员：密码已重置为身份证后六位')
+  ElMessage.success('密码已重置为身份证后六位')
 }
 async function toggle(row: any) {
   await api.patchStudent(row.id, { status: row.status === 1 ? 0 : 1 })

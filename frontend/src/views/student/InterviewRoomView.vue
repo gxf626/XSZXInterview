@@ -11,20 +11,19 @@
       </div>
       <div class="timer" :class="{ danger: phase === 'answering' && remain <= 60 }">
         <template v-if="phase === 'answering'">剩余 {{ formatTime(remain) }}</template>
-        <template v-else-if="phase === 'ready'">时长 {{ formatTime(remain) }}（点击开始后计时）</template>
+        <template v-else-if="phase === 'ready'">时长 {{ formatTime(remain) }}</template>
         <template v-else>未开始计时</template>
       </div>
     </div>
     <el-divider />
 
     <div v-if="phase === 'generating'" class="wait">
-      <el-alert type="info" :closable="false" show-icon title="题目正在生成中，请稍候…" />
-      <p class="hint">生成完成后将出现「开始作答」按钮，计时从点击后开始。</p>
+      <el-alert type="info" :closable="false" show-icon title="题目生成中，请稍候…" />
     </div>
 
     <div v-else-if="phase === 'ready'" class="wait">
-      <el-alert type="success" :closable="false" show-icon title="题目已生成完成，可以开始作答" />
-      <p class="hint">共 {{ questionCount }} 题，限时 {{ durationMinutes }} 分钟。点击下方按钮后开始倒计时。</p>
+      <el-alert type="success" :closable="false" show-icon title="题目已就绪" />
+      <p class="hint">共 {{ questionCount }} 题 · {{ durationMinutes }} 分钟</p>
       <el-button type="primary" size="large" :loading="starting" @click="startAnswer">
         开始作答
       </el-button>
@@ -44,10 +43,7 @@
         </el-button>
         <el-tag v-if="speechListening" type="danger" effect="plain" size="small">识别中…</el-tag>
         <span v-if="!speechSupported" class="speech-tip">当前浏览器不支持语音识别，请使用 Chrome / Edge</span>
-        <span v-else-if="!speechSecure" class="speech-tip warn">
-          当前页面非 HTTPS，浏览器禁止麦克风。请用 https://本机IP:5173 打开，首次需点「继续访问」。
-        </span>
-        <span v-else class="speech-tip">说完后请核对并编辑文本；仅最终结果会写入答案。</span>
+        <span v-else-if="!speechSecure" class="speech-tip warn">语音输入需在 HTTPS 环境下使用</span>
       </div>
       <el-alert
         v-if="speechError"
@@ -60,7 +56,7 @@
         v-model="answer"
         type="textarea"
         :rows="10"
-        placeholder="请输入你的回答，也可点击上方「语音转文字」口述录入"
+        placeholder="请输入你的回答"
       />
       <div v-if="speechInterim" class="interim">
         识别中：{{ speechInterim }}
@@ -131,8 +127,7 @@ function toggleSpeech() {
     stopSpeech()
     return
   }
-  const ok = startSpeech()
-  if (ok) ElMessage.success('已开始语音识别，请清晰普通话作答')
+  startSpeech()
 }
 
 function markExamActive() {
@@ -233,7 +228,6 @@ async function load() {
     return
   }
 
-  ElMessage.info('本场已结束，正在进入报告页')
   await goReport()
 }
 
@@ -241,7 +235,6 @@ async function startAnswer() {
   starting.value = true
   try {
     const res: any = await api.startInterview(id)
-    ElMessage.success('已开始计时，请认真作答')
     await enterAnswering(res.data.remaining_seconds, res.data.current)
   } catch (e: any) {
     ElMessage.error(e.message || '开始作答失败')
@@ -274,7 +267,6 @@ async function next() {
       answer: answer.value,
     })
     if (res.data.finished) {
-      ElMessage.success('已交卷，正在生成报告…')
       await goReport()
       return
     }

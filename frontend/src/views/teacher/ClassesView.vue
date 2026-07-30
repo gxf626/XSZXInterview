@@ -3,12 +3,6 @@
     <div class="head">
       <h2 class="page-title">我的班级</h2>
     </div>
-    <el-alert
-      type="info"
-      :closable="false"
-      style="margin-bottom: 16px"
-      title="班级由管理员创建并分配。您可管理本班学员、查看面试报告；如需新建或调整班级归属，请联系管理员。"
-    />
     <el-table :data="list" stripe>
       <el-table-column prop="id" label="ID" width="80" />
       <el-table-column prop="code" label="班级编号" width="140" />

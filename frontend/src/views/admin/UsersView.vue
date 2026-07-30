@@ -36,12 +36,12 @@
     <el-dialog v-model="visible" title="创建讲师" width="520px">
       <el-form label-width="100px">
         <el-form-item label="用户名">
-          <el-input v-model="form.username" placeholder="格式：xszx讲师名字_编号，如 xszx张三_01" />
+          <el-input v-model="form.username" placeholder="如 xszx张三_01" />
         </el-form-item>
         <el-form-item label="姓名"><el-input v-model="form.real_name" /></el-form-item>
         <el-form-item label="手机号"><el-input v-model="form.phone" /></el-form-item>
       </el-form>
-      <el-alert type="info" :closable="false" title="讲师初始密码统一为 xszx，首次登录必须修改密码。" />
+      <el-alert type="info" :closable="false" title="初始密码为 xszx，首次登录须修改。" />
       <template #footer>
         <el-button @click="visible=false">取消</el-button>
         <el-button type="primary" @click="create">确定</el-button>
@@ -67,7 +67,7 @@ async function load() {
 async function create() {
   if (!form.username || !form.real_name) return ElMessage.warning('请填写用户名和姓名')
   await api.createTeacher({ ...form })
-  ElMessage.success('讲师创建成功，初始密码为 xszx')
+  ElMessage.success('创建成功，初始密码为 xszx')
   visible.value = false
   form.username = form.real_name = form.phone = ''
   load()

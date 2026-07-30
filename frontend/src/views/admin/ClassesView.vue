@@ -24,7 +24,7 @@
           <el-input v-model="form.name" />
         </el-form-item>
         <el-form-item label="班级编号">
-          <el-input v-model="form.code" placeholder="选填，如 Java2401" />
+          <el-input v-model="form.code" placeholder="选填" />
         </el-form-item>
         <el-form-item label="负责讲师" required>
           <el-select v-model="form.teacher_id" filterable style="width: 100%" placeholder="请选择讲师">
@@ -118,7 +118,7 @@ async function save() {
       ElMessage.success('已更新')
     } else {
       await api.adminCreateClass(payload)
-      ElMessage.success('班级已创建并分配给讲师')
+      ElMessage.success('创建成功')
     }
     visible.value = false
     load()

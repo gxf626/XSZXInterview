@@ -69,7 +69,7 @@ export function useSpeechToText(options?: {
       } else if (code === 'network') {
         errorText.value = '语音识别需要网络连接（浏览器云端识别）'
       } else {
-        errorText.value = `语音识别异常：${code}`
+        errorText.value = '语音识别失败，请重试或改用键盘输入'
       }
       wantListening = false
       listening.value = false
@@ -104,8 +104,7 @@ export function useSpeechToText(options?: {
     errorText.value = ''
     interimText.value = ''
     if (!isSecureForMic()) {
-      errorText.value =
-        '当前为非安全页面（http://局域网IP），浏览器禁止麦克风。请改用 https:// 地址，或本机用 http://localhost:5173'
+      errorText.value = '语音输入需在 HTTPS 环境下使用'
       return false
     }
     const r = ensureRecognition()

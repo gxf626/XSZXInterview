@@ -5,14 +5,14 @@
       v-if="!resume || resume.status !== 'completed'"
       type="error"
       :closable="false"
-      :title="resume?.status === 'parsing' ? '简历正在解析中，请稍后再开始面试' : '尚未检测到有效简历，请先上传'"
+      :title="resume?.status === 'parsing' ? '简历解析中，请稍后再试' : '请先上传并解析简历'"
       style="margin-bottom: 16px"
     />
     <el-alert
       v-if="generating"
       type="info"
       :closable="false"
-      title="题目正在后台生成中，请稍候，生成完成后将自动进入答题页…"
+      title="题目生成中，请稍候…"
       style="margin-bottom: 16px"
     />
     <el-form label-width="110px" style="max-width: 640px">
@@ -36,31 +36,24 @@
         </el-radio-group>
       </el-form-item>
       <el-form-item label="目标岗位">
-        <div style="width: 100%">
-          <el-select
-            v-if="positionOptions.length"
-            v-model="form.position"
-            filterable
-            allow-create
-            default-first-option
-            placeholder="从个人资料中选择，或输入新岗位"
-            style="width: 100%"
-            :disabled="loading"
-          >
-            <el-option v-for="p in positionOptions" :key="p" :label="p" :value="p" />
-          </el-select>
-          <el-input
-            v-else
-            v-model="form.position"
-            placeholder="如：Java后端开发工程师"
-            :disabled="loading"
-          />
-          <div class="pos-tip">
-            可在
-            <el-button link type="primary" @click="$router.push('/student/profile')">个人资料</el-button>
-            中维护 1～3 个常用目标岗位
-          </div>
-        </div>
+        <el-select
+          v-if="positionOptions.length"
+          v-model="form.position"
+          filterable
+          allow-create
+          default-first-option
+          placeholder="选择或输入目标岗位"
+          style="width: 100%"
+          :disabled="loading"
+        >
+          <el-option v-for="p in positionOptions" :key="p" :label="p" :value="p" />
+        </el-select>
+        <el-input
+          v-else
+          v-model="form.position"
+          placeholder="请输入目标岗位"
+          :disabled="loading"
+        />
       </el-form-item>
       <el-form-item label="难度">
         <el-radio-group v-model="form.difficulty" :disabled="loading">
@@ -75,7 +68,6 @@
       <el-form-item label="时长（分钟）">
         <el-input-number v-model="form.duration_minutes" :min="15" :max="60" :disabled="loading" />
       </el-form-item>
-      <el-alert type="info" :closable="false" title="系统将根据您的简历和岗位生成个性化面试题；练习与考核超时均将强制收卷。" style="margin-bottom:16px" />
       <el-button type="primary" :disabled="!resume || resume.status !== 'completed' || loading" :loading="loading" @click="start">
         {{ generating ? '出题中…' : '开始面试' }}
       </el-button>
@@ -130,7 +122,6 @@ function pollUntilReady(sessionId: number) {
       generating.value = false
       loading.value = false
       if (status === 'ready' || status === 'in_progress') {
-        ElMessage.success(status === 'ready' ? '题目生成成功，请点击开始作答' : '题目已就绪')
         if (form.exam_mode === 'exam') sessionStorage.setItem(`exam_active_${sessionId}`, '1')
         router.push(`/student/interview/${sessionId}`)
         return
@@ -139,7 +130,7 @@ function pollUntilReady(sessionId: number) {
         ElMessage.error('出题失败，请稍后重试')
         return
       }
-      ElMessage.warning(`场次状态异常：${status}`)
+      ElMessage.warning('场次状态异常，请返回重试')
     } catch (e: any) {
       generating.value = false
       loading.value = false
@@ -177,14 +168,12 @@ async function start() {
     const res: any = await api.createInterview({ ...form, position: form.position.trim() })
     const sessionId = res.data.id
     if (res.data.status === 'ready' || res.data.status === 'in_progress') {
-      ElMessage.success(res.data.status === 'ready' ? '题目生成成功，请点击开始作答' : '题目已就绪')
       if (form.exam_mode === 'exam') sessionStorage.setItem(`exam_active_${sessionId}`, '1')
       router.push(`/student/interview/${sessionId}`)
       loading.value = false
       return
     }
     generating.value = true
-    ElMessage.success('已创建场次，正在后台出题…')
     // 考核：创建后即标记，避免等待出题期间关页再进被误判；离开答题页会清除
     if (form.exam_mode === 'exam') sessionStorage.setItem(`exam_active_${sessionId}`, '1')
     pollUntilReady(sessionId)
@@ -196,6 +185,3 @@ async function start() {
 }
 </script>
 
-<style scoped>
-.pos-tip { color: #6b7280; font-size: 12px; margin-top: 6px; }
-</style>

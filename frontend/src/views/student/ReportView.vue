@@ -5,7 +5,7 @@
       v-if="report && (report.status === 'scoring' || !report.status || report.status === 'failed')"
       :type="report.status === 'failed' ? 'error' : 'info'"
       :closable="false"
-      :title="report.status === 'failed' ? (report.summary || '评分失败') : '报告生成中，请稍候…系统正在后台评分'"
+      :title="report.status === 'failed' ? (report.summary || '评分失败') : '报告生成中，请稍候…'"
       style="margin-bottom: 16px"
     />
     <div v-if="report?.can_rescore" class="rescore-bar">
@@ -36,7 +36,6 @@
           <p><b>点评：</b>{{ a.feedback || '—' }}</p>
         </el-collapse-item>
       </el-collapse>
-      <p class="tip">由系统辅助生成，仅供学习参考。</p>
     </template>
   </div>
 </template>
@@ -92,6 +91,5 @@ onUnmounted(() => {
 <style scoped>
 h3 { margin: 18px 0 8px; }
 p { line-height: 1.7; white-space: pre-wrap; }
-.tip { color: #9ca3af; margin-top: 20px; }
 .rescore-bar { margin-bottom: 16px; }
 </style>
