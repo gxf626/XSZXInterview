@@ -5,7 +5,6 @@
     </div>
     <el-table :data="list" stripe>
       <el-table-column prop="id" label="ID" width="80" />
-      <el-table-column prop="code" label="班级编号" width="140" />
       <el-table-column prop="name" label="班级名称" />
       <el-table-column prop="student_count" label="学员数" width="100" />
       <el-table-column prop="started_on" label="开班日期" width="140" />

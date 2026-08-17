@@ -50,7 +50,7 @@ for u in rows:
     if u.phone:
         lines.append(f"  手机：{u.phone}")
     if cls:
-        lines.append(f"  班级：{cls.name}（编号 {cls.code or '-'}）")
+        lines.append(f"  班级：{cls.name}")
     lines.append(f"  状态：{status}")
     lines.append(f"  强制改密：{force}")
 

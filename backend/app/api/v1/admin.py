@@ -107,12 +107,10 @@ def list_classes(
             )
             or 0
         )
-        code = c.code or user_service.ensure_class_code(db, c)
         items.append(
             {
                 "id": c.id,
                 "name": c.name,
-                "code": code,
                 "teacher_id": c.teacher_id,
                 "teacher_name": _teacher_name(db, c.teacher_id),
                 "status": c.status,
@@ -134,13 +132,8 @@ def create_class(
     if not body.teacher_id:
         raise BizError(40001, "请指定负责讲师")
     _validate_teacher(db, body.teacher_id)
-    if body.code and body.code.strip():
-        exists = db.scalar(select(Class).where(Class.code == body.code.strip()))
-        if exists:
-            raise BizError(40901, "班级编号已存在", 409)
     clazz = Class(
         name=body.name.strip(),
-        code=(body.code.strip() if body.code else None),
         teacher_id=body.teacher_id,
         status=1,
         started_on=user_service.parse_date(body.started_on),
@@ -149,14 +142,10 @@ def create_class(
     db.add(clazz)
     db.commit()
     db.refresh(clazz)
-    if not clazz.code:
-        user_service.ensure_class_code(db, clazz)
-        db.refresh(clazz)
     return ok(
         {
             "id": clazz.id,
             "name": clazz.name,
-            "code": clazz.code,
             "teacher_id": clazz.teacher_id,
             "teacher_name": _teacher_name(db, clazz.teacher_id),
             "status": clazz.status,
@@ -180,13 +169,6 @@ def update_class(
         raise BizError(40401, "班级不存在", 404)
     if body.name is not None:
         clazz.name = body.name.strip()
-    if body.code is not None:
-        code = body.code.strip()
-        if code:
-            exists = db.scalar(select(Class).where(Class.code == code, Class.id != clazz.id))
-            if exists:
-                raise BizError(40901, "班级编号已存在", 409)
-            clazz.code = code
     if body.teacher_id is not None:
         _validate_teacher(db, body.teacher_id)
         clazz.teacher_id = body.teacher_id
@@ -208,7 +190,6 @@ def update_class(
         {
             "id": clazz.id,
             "name": clazz.name,
-            "code": clazz.code,
             "teacher_id": clazz.teacher_id,
             "teacher_name": _teacher_name(db, clazz.teacher_id),
             "status": clazz.status,

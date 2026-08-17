@@ -26,7 +26,7 @@ def build_import_template_bytes() -> bytes:
     tip = wb.create_sheet("填写说明")
     tip.append(["说明"])
     tip.append(["1. 请勿修改表头：序号、姓名、班级、身份证号"])
-    tip.append(["2. 班级请填写班级名称或班级编号，须与系统中一致"])
+    tip.append(["2. 班级请填写班级名称，须与系统中一致"])
     tip.append(["3. 账号规则：班级名称 + 姓名拼音首字母；密码：身份证后六位"])
     tip.append(["4. 导入成功后请线下告知学员账号与初始密码，并要求首次登录改密"])
     buf = io.BytesIO()
@@ -57,7 +57,7 @@ def _resolve_class(
         q = q.where(Class.teacher_id == creator.id)
     classes = db.scalars(q).all()
     for c in classes:
-        if c.name == text or (c.code and c.code == text):
+        if c.name == text:
             return c
     raise BizError(40001, f"未找到班级：{text}")
 

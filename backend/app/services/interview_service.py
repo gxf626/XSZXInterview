@@ -48,6 +48,8 @@ def question_view(session: InterviewSession, include_points: bool = False) -> Op
         "type": cur.question_type,
         "number": cur.seq,
         "total": session.question_count,
+        "user_answer": cur.user_answer or "",
+        "can_prev": session.current_seq > 1,
     }
     if include_points:
         data["points"] = cur.answer_points
@@ -227,7 +229,7 @@ def submit_answer(db: Session, user: User, session_id: int, question_uuid: str, 
     if not cur:
         raise BizError(40401, "题目不存在", 404)
     if cur.seq != session.current_seq:
-        raise BizError(40002, "请按顺序作答当前题目")
+        raise BizError(40002, "请先定位到要作答的题目")
 
     cur.user_answer = answer
     cur.answered_at = _now()
@@ -238,6 +240,42 @@ def submit_answer(db: Session, user: User, session_id: int, question_uuid: str, 
         return {"finished": True, "status": session.status, "remaining_seconds": 0}
 
     session.current_seq += 1
+    db.commit()
+    db.refresh(session)
+    return {
+        "finished": False,
+        "status": session.status,
+        "remaining_seconds": remaining_seconds(session),
+        "current": question_view(session),
+    }
+
+
+def prev_question(
+    db: Session,
+    user: User,
+    session_id: int,
+    question_uuid: str,
+    answer: str = "",
+) -> dict:
+    """返回上一题；先保存当前题草稿，便于来回修改。"""
+    session = _get_owned_session(db, user, session_id)
+    session = ensure_not_timeout(db, session)
+    assert_can_continue(session)
+    if session.status != "in_progress":
+        raise BizError(40002, f"当前场次状态不可作答：{session.status}")
+    if session.current_seq <= 1:
+        raise BizError(40002, "已是第一题，无法返回上一题")
+
+    answers = {a.question_uuid: a for a in session.answers}
+    cur = answers.get(question_uuid)
+    if not cur:
+        raise BizError(40401, "题目不存在", 404)
+    if cur.seq != session.current_seq:
+        raise BizError(40002, "请先定位到当前题目再返回")
+
+    cur.user_answer = answer
+    cur.answered_at = _now()
+    session.current_seq -= 1
     db.commit()
     db.refresh(session)
     return {
@@ -424,4 +462,215 @@ def get_report(db: Session, user: User, session_id: int) -> dict:
         "report_id": report.id if report else None,
         "allow_resume": bool(getattr(session, "allow_resume", 1)),
         "can_rescore": bool(report and report.status == "failed"),
+    }
+
+
+def get_student_interview_analytics(db: Session, user: User, *, limit: int = 10) -> dict:
+    """学员个人资料页：成绩趋势、能力雷达、岗位拆分、题型差距、完成纪律。"""
+    limit = max(3, min(int(limit or 10), 20))
+    empty = {
+        "summary": {
+            "total_sessions": 0,
+            "scored_sessions": 0,
+            "avg_score": None,
+            "best_score": None,
+            "latest_score": None,
+        },
+        "score_trend": [],
+        "knowledge_radar": {},
+        "type_scores": {"tech": None, "hr": None, "gap": None, "stronger": None, "hint": ""},
+        "completion": {
+            "started": 0,
+            "normal_completed": 0,
+            "timeout": 0,
+            "early_exit": 0,
+            "unfinished": 0,
+            "completion_rate": None,
+            "timeout_rate": None,
+            "early_exit_rate": None,
+        },
+    }
+    sessions = db.scalars(
+        select(InterviewSession)
+        .where(InterviewSession.user_id == user.id)
+        .order_by(InterviewSession.id.desc())
+        .limit(50)
+    ).all()
+    if not sessions:
+        return empty
+
+    session_ids = [s.id for s in sessions]
+    reports = db.scalars(
+        select(InterviewReport).where(
+            InterviewReport.session_id.in_(session_ids),
+            InterviewReport.status == "completed",
+        )
+    ).all()
+    report_map = {r.session_id: r for r in reports}
+
+    # —— 完成率 / 超时 / 中途退出（考核离开）——
+    # 进入过作答：已开始计时，或已进入作答后状态
+    started_sessions = [
+        s
+        for s in sessions
+        if s.started_at is not None
+        or s.status in ("in_progress", "scoring", "completed", "timeout")
+    ]
+    started_n = len(started_sessions)
+    timeout_n = 0
+    early_exit_n = 0
+    normal_completed_n = 0
+    unfinished_n = 0
+    for s in started_sessions:
+        is_early = s.exam_mode == "exam" and int(getattr(s, "allow_resume", 1) or 0) == 0
+        if s.status == "timeout":
+            timeout_n += 1
+        elif is_early:
+            # 考核中途离开后会自动交卷并评分，与超时、正常完成互斥
+            early_exit_n += 1
+        elif s.status == "completed":
+            normal_completed_n += 1
+        else:
+            # in_progress / scoring 等尚未出最终结果
+            unfinished_n += 1
+
+    settled_n = normal_completed_n + timeout_n + early_exit_n
+    rate_base = settled_n or started_n
+    completion = {
+        "started": started_n,
+        "normal_completed": normal_completed_n,
+        "timeout": timeout_n,
+        "early_exit": early_exit_n,
+        "unfinished": unfinished_n,
+        "completion_rate": round(normal_completed_n * 100.0 / rate_base, 1) if rate_base else None,
+        "timeout_rate": round(timeout_n * 100.0 / rate_base, 1) if rate_base else None,
+        "early_exit_rate": round(early_exit_n * 100.0 / rate_base, 1) if rate_base else None,
+    }
+
+    # 已评分场次：按实际结束时间（非 session id）取最近 limit，再按时间正序画折线
+    # 说明：旧场次可能很晚才 timeout/交卷，id 更大但 finished_at 更早，按 id 排序会把 08-15 挤到左侧
+    def _session_when(s: InterviewSession):
+        return s.finished_at or s.started_at or s.created_at
+
+    scored_rows: list[tuple[InterviewSession, InterviewReport]] = []
+    for s in sessions:
+        r = report_map.get(s.id)
+        if r and r.total_score is not None:
+            scored_rows.append((s, r))
+    scored_rows.sort(
+        key=lambda pair: (_session_when(pair[0]) is not None, _session_when(pair[0]), pair[0].id),
+        reverse=True,
+    )
+    # 全部已评分（窗口内）用于汇总；趋势只取最近 limit（按结束时间）
+    all_scored = list(scored_rows)
+    scored_rows = scored_rows[:limit]
+    scored_rows.reverse()
+
+    score_trend = []
+    for s, r in scored_rows:
+        finished = _session_when(s)
+        score_trend.append(
+            {
+                "session_id": s.id,
+                "position": s.position,
+                "interview_type": s.interview_type,
+                "exam_mode": s.exam_mode,
+                "total_score": float(r.total_score) if r.total_score is not None else None,
+                "finished_at": finished.isoformat(sep=" ", timespec="minutes") if finished else None,
+                "label": (finished.strftime("%m-%d") if finished else f"#{s.id}"),
+            }
+        )
+
+    # 维度雷达：多场 dimension_scores 均值（趋势窗口）
+    dim_acc: dict[str, list[float]] = {}
+    for _, r in scored_rows:
+        dims = r.dimension_scores or {}
+        if not isinstance(dims, dict):
+            continue
+        for k, v in dims.items():
+            try:
+                val = float(v)
+            except (TypeError, ValueError):
+                continue
+            dim_acc.setdefault(str(k), []).append(max(0.0, min(100.0, val)))
+
+    preferred = ["技术深度", "岗位匹配度", "表达清晰度", "逻辑性", "针对性"]
+    knowledge_radar: dict[str, float] = {}
+    for name in preferred:
+        if name in dim_acc and dim_acc[name]:
+            knowledge_radar[name] = round(sum(dim_acc[name]) / len(dim_acc[name]), 1)
+    for name, vals in dim_acc.items():
+        if name not in knowledge_radar and vals:
+            knowledge_radar[name] = round(sum(vals) / len(vals), 1)
+
+    # 技术题 / 人事题差距（趋势窗口内答题）
+    type_acc: dict[str, list[float]] = {"tech": [], "hr": []}
+    if scored_rows:
+        scored_ids = [s.id for s, _ in scored_rows]
+        answers = db.scalars(
+            select(SessionAnswer).where(SessionAnswer.session_id.in_(scored_ids))
+        ).all()
+        for a in answers:
+            if a.score is None:
+                continue
+            qtype = (a.question_type or "").lower()
+            if qtype in type_acc:
+                type_acc[qtype].append(float(a.score))
+
+    tech_avg = round(sum(type_acc["tech"]) / len(type_acc["tech"]), 1) if type_acc["tech"] else None
+    hr_avg = round(sum(type_acc["hr"]) / len(type_acc["hr"]), 1) if type_acc["hr"] else None
+    gap = None
+    stronger = None
+    hint = "暂无足够的技术题/人事题得分用于对比"
+    if tech_avg is not None and hr_avg is not None:
+        gap = round(abs(tech_avg - hr_avg), 1)
+        peak = max(tech_avg, hr_avg, 0.01)
+        # 以相对分差为主：低分时 4.3 vs 1.6（相对约 63%）应判偏科，不能只看绝对分差
+        relative = gap / peak
+        if relative < 0.2 or gap < 1.5:
+            stronger = "balanced"
+            hint = "技术题与人事题表现接近，发展较均衡"
+        elif tech_avg > hr_avg:
+            stronger = "tech"
+            hint = f"技术题明显更强（高 {gap} 分），可加强沟通协作与职业表达类练习"
+        else:
+            stronger = "hr"
+            hint = f"人事题明显更强（高 {gap} 分），可加强技术原理与项目深挖类练习"
+    elif tech_avg is not None:
+        hint = "近期主要是技术题，人事题样本不足"
+    elif hr_avg is not None:
+        hint = "近期主要是人事题，技术题样本不足"
+
+    type_scores = {
+        "tech": tech_avg,
+        "hr": hr_avg,
+        "tech_count": len(type_acc["tech"]),
+        "hr_count": len(type_acc["hr"]),
+        "gap": gap,
+        "stronger": stronger,
+        "hint": hint,
+    }
+
+    if len(knowledge_radar) < 3:
+        if tech_avg is not None:
+            knowledge_radar.setdefault("技术题掌握", tech_avg)
+        if hr_avg is not None:
+            knowledge_radar.setdefault("人事题表现", hr_avg)
+        scores_only = [float(r.total_score) for _, r in scored_rows if r.total_score is not None]
+        if scores_only and "综合表现" not in knowledge_radar:
+            knowledge_radar["综合表现"] = round(sum(scores_only) / len(scores_only), 1)
+
+    all_scores = [float(r.total_score) for _, r in all_scored if r.total_score is not None]
+    return {
+        "summary": {
+            "total_sessions": len(sessions),
+            "scored_sessions": len(all_scored),
+            "avg_score": round(sum(all_scores) / len(all_scores), 1) if all_scores else None,
+            "best_score": round(max(all_scores), 1) if all_scores else None,
+            "latest_score": round(all_scores[0], 1) if all_scores else None,
+        },
+        "score_trend": score_trend,
+        "knowledge_radar": knowledge_radar,
+        "type_scores": type_scores,
+        "completion": completion,
     }

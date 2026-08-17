@@ -2,15 +2,14 @@
   <div class="login-wrap">
     <div class="login-card">
       <h1>智能面试官系统</h1>
-      <p class="sub">培训机构模拟面试平台</p>
-      <el-form :model="form" @submit.prevent>
+      <el-form :model="form" @submit.prevent="onLogin">
         <el-form-item label="账号">
           <el-input v-model="form.username" placeholder="手机号 / 用户名" />
         </el-form-item>
         <el-form-item label="密码">
           <el-input v-model="form.password" type="password" show-password placeholder="请输入密码" />
         </el-form-item>
-        <el-button type="primary" style="width:100%" :loading="loading" @click="onLogin">登录</el-button>
+        <el-button type="primary" style="width:100%" :loading="loading" native-type="submit">登录</el-button>
       </el-form>
     </div>
   </div>
@@ -66,6 +65,5 @@ async function onLogin() {
   padding: 32px;
   box-shadow: 0 10px 30px rgba(15, 23, 42, .08);
 }
-h1 { margin: 0; font-size: 24px; }
-.sub { margin: 8px 0 24px; color: #6b7280; }
+h1 { margin: 0 0 24px; font-size: 24px; text-align: center; }
 </style>

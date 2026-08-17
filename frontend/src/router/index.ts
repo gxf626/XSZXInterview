@@ -28,6 +28,7 @@ const routes: RouteRecordRaw[] = [
       { path: 'classes', component: () => import('@/views/teacher/ClassesView.vue') },
       { path: 'classes/:id/students', component: () => import('@/views/teacher/StudentsView.vue') },
       { path: 'students/:id', component: () => import('@/views/teacher/StudentDetailView.vue') },
+      { path: 'resume-templates', component: () => import('@/views/teacher/ResumeTemplatesView.vue') },
     ],
   },
   {

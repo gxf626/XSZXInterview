@@ -42,6 +42,14 @@ class Settings(BaseSettings):
     model_num_ctx: int = 8192
     model_temperature: float = 0.7
 
+    # 题库混合出题：约 ratio 来自题库，其余由大模型补齐
+    question_bank_enabled: bool = True
+    question_bank_url: str = "http://xszxpythonai.top:5000/api/interview/questions"
+    question_bank_username: str = "xszx@mianshiguan"
+    question_bank_password: str = "123456"
+    question_bank_timeout_seconds: int = 120
+    question_bank_ratio: float = 0.6
+
     @property
     def database_url(self) -> str:
         return (

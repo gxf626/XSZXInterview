@@ -171,6 +171,21 @@ def submit_answer(
     return ok(result)
 
 
+@router.post("/interviews/{session_id}/prev")
+def prev_question(
+    session_id: int,
+    body: AnswerSubmit,
+    user: User = Depends(require_roles("student")),
+    _: User = Depends(require_password_ok),
+    db: Session = Depends(get_db),
+):
+    """返回上一题（会先保存当前题作答内容）。"""
+    result = interview_service.prev_question(
+        db, user, session_id, body.question_uuid, body.answer
+    )
+    return ok(result)
+
+
 @router.post("/interviews/{session_id}/finish")
 def finish_interview(
     session_id: int,

@@ -10,7 +10,7 @@
         <el-menu-item index="/student/history">历史记录</el-menu-item>
       </el-menu>
     </el-aside>
-    <el-container>
+    <el-container class="main-wrap">
       <el-header class="header">
         <span>{{ store.user?.real_name }}（学员）</span>
         <el-button link type="danger" @click="onLogout">退出</el-button>
@@ -35,11 +35,45 @@ function onLogout() {
 </script>
 
 <style scoped>
-.layout { min-height: 100vh; }
-.aside { background: #111827; color: #fff; }
-.brand { padding: 20px 16px; font-weight: 700; font-size: 18px; }
-.aside :deep(.el-menu) { border-right: none; background: transparent; }
-.aside :deep(.el-menu-item) { color: #d1d5db; }
-.aside :deep(.el-menu-item.is-active) { background: #1f2937; color: #fff; }
-.header { display: flex; justify-content: space-between; align-items: center; background: #fff; border-bottom: 1px solid #e5e7eb; }
+.layout {
+  min-height: 100vh;
+}
+.aside {
+  position: fixed;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  z-index: 100;
+  overflow-y: auto;
+  background: #111827;
+  color: #fff;
+}
+.main-wrap {
+  margin-left: 220px;
+  min-width: 0;
+  flex: 1;
+}
+.brand {
+  padding: 20px 16px;
+  font-weight: 700;
+  font-size: 18px;
+}
+.aside :deep(.el-menu) {
+  border-right: none;
+  background: transparent;
+}
+.aside :deep(.el-menu-item) {
+  color: #d1d5db;
+}
+.aside :deep(.el-menu-item.is-active) {
+  background: #1f2937;
+  color: #fff;
+}
+.header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: #fff;
+  border-bottom: 1px solid #e5e7eb;
+}
 </style>

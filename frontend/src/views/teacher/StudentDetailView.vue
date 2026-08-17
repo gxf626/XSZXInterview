@@ -4,7 +4,8 @@
 
     <h3>基本信息</h3>
     <div class="resume-box" style="margin-bottom: 16px">
-      <p><b>目标岗位：</b>{{ (profilePositions || []).join('、') || '—' }}</p>
+      <p><b>姓名：</b>{{ profile.real_name || '—' }}</p>
+      <p><b>目标岗位：</b>{{ (profile.target_positions || []).join('、') || '—' }}</p>
     </div>
 
     <h3>简历解析结果</h3>
@@ -26,9 +27,11 @@
 
     <el-divider />
     <h3>面试记录</h3>
-    <el-table :data="items" stripe>
+    <el-table :data="pagedItems" stripe>
       <el-table-column label="序号" width="70">
-        <template #default="{ $index }">{{ items.length - $index }}</template>
+        <template #default="{ $index }">
+          {{ items.length - ((page - 1) * pageSize + $index) }}
+        </template>
       </el-table-column>
       <el-table-column prop="position" label="岗位" />
       <el-table-column label="模式" width="90">
@@ -45,6 +48,24 @@
         </template>
       </el-table-column>
     </el-table>
+    <div v-if="items.length" class="pager">
+      <el-pagination
+        v-model:current-page="page"
+        v-model:page-size="pageSize"
+        :page-sizes="[5, 10, 20, 50]"
+        :total="items.length"
+        layout="total, sizes, prev, pager, next, jumper"
+        background
+      />
+    </div>
+
+    <el-divider />
+    <InterviewAnalyticsPanel
+      :key="studentId"
+      title="面试数据分析"
+      hint="基于该学员近期面试记录，展示成绩变化、题型差距与作答纪律"
+      :loader="loadStudentAnalytics"
+    />
 
     <el-drawer v-model="drawer" title="报告与评语" size="60%">
       <div v-if="report" class="report">
@@ -94,23 +115,44 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { api } from '@/api'
 import { examModeText, reportStatusText, sessionStatusText } from '@/utils/status'
+import InterviewAnalyticsPanel from '@/components/InterviewAnalyticsPanel.vue'
 
 const route = useRoute()
 const studentId = Number(route.params.id)
 const items = ref<any[]>([])
+const page = ref(1)
+const pageSize = ref(10)
 const resume = ref<any>(null)
 const resumeLoading = ref(true)
-const profilePositions = ref<string[]>([])
+const profile = ref<{
+  username?: string
+  real_name?: string
+  phone?: string
+  target_positions?: string[]
+}>({})
 const drawer = ref(false)
 const report = ref<any>(null)
 const comment = ref('')
 const rescored = ref(false)
 const currentSessionId = ref<number | null>(null)
+
+const pagedItems = computed(() => {
+  const start = (page.value - 1) * pageSize.value
+  return items.value.slice(start, start + pageSize.value)
+})
+
+watch(pageSize, () => {
+  page.value = 1
+})
+
+function loadStudentAnalytics() {
+  return api.studentInterviewAnalytics(studentId, { limit: 10 })
+}
 
 function resumeStatusText(s: string) {
   return ({ pending: '待处理', parsing: '解析中', completed: '已解析', failed: '失败' } as any)[s] || s
@@ -129,7 +171,7 @@ async function load() {
   ])
   items.value = iv.data || []
   resume.value = rv.data
-  profilePositions.value = uv.data?.target_positions || []
+  profile.value = uv.data || {}
   resumeLoading.value = false
 }
 async function openReport(row: any) {
@@ -165,4 +207,9 @@ onMounted(load)
 h3 { margin: 0 0 12px; font-size: 16px; }
 .resume-box p,
 .report p { line-height: 1.7; margin: 6px 0; white-space: pre-wrap; }
+.pager {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 14px;
+}
 </style>

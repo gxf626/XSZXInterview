@@ -5,7 +5,7 @@ from datetime import date
 from typing import Optional
 
 from pypinyin import Style, lazy_pinyin
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.errors import BizError
@@ -20,7 +20,7 @@ from app.core.security import (
     validate_phone,
     verify_password,
 )
-from app.models import Class, InterviewSession, User
+from app.models import Class, InterviewReport, InterviewSession, User
 from app.schemas.common import UserOut
 
 
@@ -163,21 +163,6 @@ def name_initials(real_name: str) -> str:
     return ascii_letters or "X"
 
 
-def ensure_class_code(db: Session, clazz: Class) -> str:
-    if clazz.code and clazz.code.strip():
-        return clazz.code.strip()
-    code = f"C{clazz.id:04d}"
-    n = 1
-    candidate = code
-    while db.scalar(select(Class).where(Class.code == candidate, Class.id != clazz.id)):
-        n += 1
-        candidate = f"{code}_{n}"
-    clazz.code = candidate
-    db.commit()
-    db.refresh(clazz)
-    return candidate
-
-
 def build_student_username(
     db: Session,
     class_name: str,
@@ -268,7 +253,6 @@ def create_student(
     if db.scalar(select(User).where(User.id_card_hash == card_hash)):
         raise BizError(40901, "身份证号已存在", 409)
 
-    ensure_class_code(db, clazz)
     username = build_student_username(db, clazz.name, real_name)
     positions = normalize_target_positions(target_positions)
     if not positions and target_position and target_position.strip():
@@ -308,29 +292,105 @@ def parse_date(value: Optional[str]) -> Optional[date]:
     return date.fromisoformat(value)
 
 
-def class_student_stats(db: Session, class_id: int) -> list[dict]:
-    students = db.scalars(select(User).where(User.class_id == class_id, User.role == "student")).all()
-    result = []
+def class_student_stats(db: Session, class_id: int) -> dict:
+    """班级学员列表 + 面试表现汇总（批量查询，避免 N+1）。"""
+    students = db.scalars(
+        select(User).where(User.class_id == class_id, User.role == "student").order_by(User.id.asc())
+    ).all()
+    empty_summary = {
+        "student_count": len(students),
+        "active_interview_students": 0,
+        "total_sessions": 0,
+        "avg_score": None,
+        "completion_rate": None,
+        "timeout_rate": None,
+    }
+    if not students:
+        return {"summary": empty_summary, "students": []}
+
+    user_ids = [s.id for s in students]
+    sessions = db.scalars(
+        select(InterviewSession).where(InterviewSession.user_id.in_(user_ids))
+    ).all()
+    session_ids = [s.id for s in sessions]
+    report_map: dict[int, InterviewReport] = {}
+    if session_ids:
+        reports = db.scalars(
+            select(InterviewReport).where(
+                InterviewReport.session_id.in_(session_ids),
+                InterviewReport.status == "completed",
+            )
+        ).all()
+        report_map = {r.session_id: r for r in reports}
+
+    # user_id -> sessions
+    sessions_by_user: dict[int, list[InterviewSession]] = {uid: [] for uid in user_ids}
+    for sess in sessions:
+        sessions_by_user.setdefault(sess.user_id, []).append(sess)
+
+    class_scores: list[float] = []
+    class_completed = 0
+    class_timeout = 0
+    class_settled = 0
+    active_users: set[int] = set()
+
+    result: list[dict] = []
     for s in students:
-        practice_count = db.scalar(
-            select(func.count()).select_from(InterviewSession).where(
-                InterviewSession.user_id == s.id,
-                InterviewSession.exam_mode == "practice",
-                InterviewSession.status.in_(["completed", "timeout"]),
+        user_sessions = sessions_by_user.get(s.id, [])
+        # 最近一场：按 created_at / id
+        latest_sess = None
+        if user_sessions:
+            latest_sess = max(
+                user_sessions,
+                key=lambda x: (x.created_at is not None, x.created_at or x.id, x.id),
             )
-        ) or 0
-        exam_count = db.scalar(
-            select(func.count()).select_from(InterviewSession).where(
-                InterviewSession.user_id == s.id,
-                InterviewSession.exam_mode == "exam",
-                InterviewSession.status.in_(["completed", "timeout"]),
-            )
-        ) or 0
-        latest = db.scalar(
-            select(InterviewSession)
-            .where(InterviewSession.user_id == s.id)
-            .order_by(InterviewSession.created_at.desc())
-        )
+
+        practice_count = 0
+        exam_count = 0
+        timeout_count = 0
+        completed_count = 0
+        scores: list[float] = []
+        latest_score = None
+
+        # 按 id 倒序便于取最近已评分
+        ordered = sorted(user_sessions, key=lambda x: x.id, reverse=True)
+        for sess in ordered:
+            if sess.status in ("completed", "timeout"):
+                if sess.exam_mode == "practice":
+                    practice_count += 1
+                elif sess.exam_mode == "exam":
+                    exam_count += 1
+            if sess.status == "timeout":
+                timeout_count += 1
+                class_timeout += 1
+                class_settled += 1
+            elif sess.status == "completed":
+                completed_count += 1
+                class_completed += 1
+                class_settled += 1
+
+            # 进入过作答/已结束即算活跃
+            if sess.started_at is not None or sess.status in (
+                "in_progress",
+                "scoring",
+                "completed",
+                "timeout",
+            ):
+                active_users.add(s.id)
+
+            rep = report_map.get(sess.id)
+            if rep is not None and rep.total_score is not None:
+                val = float(rep.total_score)
+                scores.append(val)
+                class_scores.append(val)
+                if latest_score is None:
+                    # ordered 已按 id desc，第一场有分的即最近已评分
+                    latest_score = round(val, 1)
+
+        scored_count = len(scores)
+        avg_score = round(sum(scores) / scored_count, 1) if scored_count else None
+        best_score = round(max(scores), 1) if scored_count else None
+
         result.append(
             {
                 "id": s.id,
@@ -342,7 +402,22 @@ def class_student_stats(db: Session, class_id: int) -> list[dict]:
                 "target_positions": get_user_target_positions(s),
                 "practice_count": practice_count,
                 "exam_count": exam_count,
-                "latest_interview_at": format_cn(latest.created_at) if latest else None,
+                "scored_count": scored_count,
+                "avg_score": avg_score,
+                "latest_score": latest_score,
+                "best_score": best_score,
+                "timeout_count": timeout_count,
+                "completed_count": completed_count,
+                "latest_interview_at": format_cn(latest_sess.created_at) if latest_sess else None,
             }
         )
-    return result
+
+    summary = {
+        "student_count": len(students),
+        "active_interview_students": len(active_users),
+        "total_sessions": len(sessions),
+        "avg_score": round(sum(class_scores) / len(class_scores), 1) if class_scores else None,
+        "completion_rate": round(class_completed * 100.0 / class_settled, 1) if class_settled else None,
+        "timeout_rate": round(class_timeout * 100.0 / class_settled, 1) if class_settled else None,
+    }
+    return {"summary": summary, "students": result}

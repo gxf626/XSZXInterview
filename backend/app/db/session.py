@@ -3,7 +3,15 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import get_settings
 from app.core.database import Base
-from app.models import Class, InterviewReport, InterviewSession, Resume, SessionAnswer, User  # noqa: F401
+from app.models import (  # noqa: F401
+    Class,
+    InterviewReport,
+    InterviewSession,
+    Resume,
+    ResumeTemplate,
+    SessionAnswer,
+    User,
+)
 
 settings = get_settings()
 engine = create_engine(
@@ -80,6 +88,66 @@ def _ensure_columns() -> None:
                 "AND target_position IS NOT NULL AND target_position <> ''"
             )
         )
+
+        for col, ddl in (
+            (
+                "review_status",
+                "ADD COLUMN review_status VARCHAR(16) NULL DEFAULT 'idle' COMMENT 'AI简历分析状态'",
+            ),
+            (
+                "review_result",
+                "ADD COLUMN review_result JSON NULL COMMENT 'AI简历分析与优化结果'",
+            ),
+            (
+                "review_error",
+                "ADD COLUMN review_error VARCHAR(512) NULL COMMENT 'AI简历分析失败原因'",
+            ),
+            (
+                "reviewed_at",
+                "ADD COLUMN reviewed_at DATETIME NULL COMMENT 'AI简历分析完成时间'",
+            ),
+            (
+                "teacher_opt_score",
+                "ADD COLUMN teacher_opt_score DECIMAL(5,2) NULL COMMENT '讲师对优化结果评分'",
+            ),
+            (
+                "teacher_opt_comment",
+                "ADD COLUMN teacher_opt_comment TEXT NULL COMMENT '讲师对优化结果评语'",
+            ),
+        ):
+            exists = conn.execute(
+                text(
+                    "SELECT COUNT(*) FROM information_schema.COLUMNS "
+                    "WHERE TABLE_SCHEMA=:db AND TABLE_NAME='resumes' AND COLUMN_NAME=:col"
+                ),
+                {"db": settings.mysql_db, "col": col},
+            ).scalar()
+            if not exists:
+                conn.execute(text(f"ALTER TABLE resumes {ddl}"))
+
+        for col, ddl in (
+            (
+                "position",
+                "ADD COLUMN position VARCHAR(128) NULL COMMENT '岗位通用模版对应岗位'",
+            ),
+            (
+                "source_text",
+                "ADD COLUMN source_text MEDIUMTEXT NULL COMMENT '上传样本原文'",
+            ),
+            (
+                "key_points",
+                "ADD COLUMN key_points JSON NULL COMMENT '岗位模版关键检查点'",
+            ),
+        ):
+            exists = conn.execute(
+                text(
+                    "SELECT COUNT(*) FROM information_schema.COLUMNS "
+                    "WHERE TABLE_SCHEMA=:db AND TABLE_NAME='resume_templates' AND COLUMN_NAME=:col"
+                ),
+                {"db": settings.mysql_db, "col": col},
+            ).scalar()
+            if not exists:
+                conn.execute(text(f"ALTER TABLE resume_templates {ddl}"))
 
 
 def init_db() -> None:

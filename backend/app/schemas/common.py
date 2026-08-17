@@ -34,6 +34,7 @@ class RefreshRequest(BaseModel):
 
 class UserMeUpdate(BaseModel):
     real_name: Optional[str] = Field(default=None, max_length=64)
+    phone: Optional[str] = Field(default=None, max_length=20)
     target_positions: Optional[list[str]] = None
 
 
@@ -76,7 +77,6 @@ class AdminUserPatch(BaseModel):
 
 class ClassCreate(BaseModel):
     name: str = Field(min_length=1, max_length=128)
-    code: Optional[str] = Field(default=None, max_length=32)
     teacher_id: Optional[int] = None  # 管理员建班时必填；讲师端已禁用建班
     started_on: Optional[str] = None
     remark: Optional[str] = None
@@ -84,7 +84,6 @@ class ClassCreate(BaseModel):
 
 class ClassUpdate(BaseModel):
     name: Optional[str] = None
-    code: Optional[str] = Field(default=None, max_length=32)
     teacher_id: Optional[int] = None  # 管理员改派讲师
     status: Optional[int] = None
     started_on: Optional[str] = None
@@ -94,7 +93,6 @@ class ClassUpdate(BaseModel):
 class ClassOut(BaseModel):
     id: int
     name: str
-    code: Optional[str] = None
     teacher_id: int
     status: int
     started_on: Optional[str] = None
@@ -136,3 +134,8 @@ class AnswerSubmit(BaseModel):
 
 class TeacherCommentRequest(BaseModel):
     teacher_comment: str = Field(min_length=1, max_length=2000)
+
+
+class TeacherOptScoreRequest(BaseModel):
+    score: float = Field(ge=0, le=100, description="对本次简历优化结果的评分 0～100")
+    comment: Optional[str] = Field(default=None, max_length=1000)

@@ -6,7 +6,6 @@
     </div>
     <el-table :data="list" stripe>
       <el-table-column prop="id" label="ID" width="70" />
-      <el-table-column prop="code" label="班级编号" width="120" />
       <el-table-column prop="name" label="班级名称" />
       <el-table-column prop="teacher_name" label="负责讲师" width="120" />
       <el-table-column prop="student_count" label="学员数" width="90" />
@@ -22,9 +21,6 @@
       <el-form label-width="100px">
         <el-form-item label="班级名称" required>
           <el-input v-model="form.name" />
-        </el-form-item>
-        <el-form-item label="班级编号">
-          <el-input v-model="form.code" placeholder="选填" />
         </el-form-item>
         <el-form-item label="负责讲师" required>
           <el-select v-model="form.teacher_id" filterable style="width: 100%" placeholder="请选择讲师">
@@ -64,7 +60,6 @@ const editingId = ref<number | null>(null)
 const saving = ref(false)
 const form = reactive({
   name: '',
-  code: '',
   teacher_id: undefined as number | undefined,
   started_on: '',
   remark: '',
@@ -83,7 +78,6 @@ function openCreate() {
   editing.value = false
   editingId.value = null
   form.name = ''
-  form.code = ''
   form.teacher_id = undefined
   form.started_on = ''
   form.remark = ''
@@ -94,7 +88,6 @@ function openEdit(row: any) {
   editing.value = true
   editingId.value = row.id
   form.name = row.name
-  form.code = row.code || ''
   form.teacher_id = row.teacher_id
   form.started_on = row.started_on || ''
   form.remark = row.remark || ''
@@ -108,7 +101,6 @@ async function save() {
   try {
     const payload = {
       name: form.name.trim(),
-      code: form.code.trim() || undefined,
       teacher_id: form.teacher_id,
       started_on: form.started_on || undefined,
       remark: form.remark || undefined,

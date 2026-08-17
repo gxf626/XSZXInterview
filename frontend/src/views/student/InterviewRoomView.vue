@@ -63,7 +63,14 @@
       </div>
       <div class="actions">
         <el-button @click="finishNow">交卷</el-button>
-        <el-button type="primary" :loading="submitting" @click="next">
+        <el-button
+          :disabled="!canGoPrev || submitting || goingPrev"
+          :loading="goingPrev"
+          @click="prev"
+        >
+          上一题
+        </el-button>
+        <el-button type="primary" :loading="submitting" :disabled="goingPrev" @click="next">
           {{ question.number >= question.total ? '提交最后一题并交卷' : '下一题' }}
         </el-button>
       </div>
@@ -73,7 +80,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api } from '@/api'
@@ -86,6 +93,7 @@ const question = ref<any>(null)
 const answer = ref('')
 const remain = ref(0)
 const submitting = ref(false)
+const goingPrev = ref(false)
 const starting = ref(false)
 const booting = ref(true)
 const examMode = ref('practice')
@@ -97,6 +105,9 @@ const leavingIntentionally = ref(false)
 let timer: number | undefined
 let pollTimer: number | undefined
 const examActiveKey = `exam_active_${id}`
+
+/** 第 2 题及以后可返回；不依赖后端 can_prev，避免旧响应缺字段导致一直禁用 */
+const canGoPrev = computed(() => Number(question.value?.number || 0) > 1)
 
 const {
   supported: speechSupported,
@@ -167,7 +178,7 @@ async function enterAnswering(remaining?: number, current?: any) {
     remain.value = res.data.remaining_seconds || 0
   }
   if (typeof remaining === 'number') remain.value = remaining
-  answer.value = ''
+  answer.value = question.value?.user_answer || ''
   abortSpeech()
   booting.value = false
   if (!timer) tick()
@@ -272,11 +283,30 @@ async function next() {
     }
     remain.value = res.data.remaining_seconds
     question.value = res.data.current
-    answer.value = ''
+    answer.value = res.data.current?.user_answer || ''
   } catch (e: any) {
     ElMessage.error(e.message || '提交失败')
   } finally {
     submitting.value = false
+  }
+}
+
+async function prev() {
+  if (!question.value || !canGoPrev.value) return
+  abortSpeech()
+  goingPrev.value = true
+  try {
+    const res: any = await api.prevQuestion(id, {
+      question_uuid: question.value.uuid,
+      answer: answer.value,
+    })
+    remain.value = res.data.remaining_seconds
+    question.value = res.data.current
+    answer.value = res.data.current?.user_answer || ''
+  } catch (e: any) {
+    ElMessage.error(e.message || '返回上一题失败')
+  } finally {
+    goingPrev.value = false
   }
 }
 

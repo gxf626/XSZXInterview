@@ -54,7 +54,7 @@ class Class(Base, TimestampMixin):
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     name: Mapped[str] = mapped_column(String(128), nullable=False)
-    # 班级编号，用于生成学员账号前缀
+    # 历史字段，业务已弃用，仅保留兼容旧库
     code: Mapped[Optional[str]] = mapped_column(String(32), unique=True, nullable=True)
     teacher_id: Mapped[int] = mapped_column(
         BigInteger, ForeignKey("users.id", use_alter=True, name="fk_classes_teacher"), nullable=False
@@ -84,8 +84,43 @@ class Resume(Base, TimestampMixin):
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
     is_active: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0)
     error_message: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
+    # AI 简历分析与优化：idle / reviewing / completed / failed
+    review_status: Mapped[Optional[str]] = mapped_column(String(16), nullable=True, default="idle")
+    review_result: Mapped[Optional[dict[str, Any]]] = mapped_column(JSON, nullable=True)
+    review_error: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
+    reviewed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    # 讲师对本次优化结果的评分
+    teacher_opt_score: Mapped[Optional[Decimal]] = mapped_column(Numeric(5, 2), nullable=True)
+    teacher_opt_comment: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     user = relationship("User", back_populates="resumes", foreign_keys=[user_id])
+
+
+class ResumeTemplate(Base, TimestampMixin):
+    """教师上传优秀简历后，按岗位总结出的通用模版，供学员按岗位对照评分。"""
+
+    __tablename__ = "resume_templates"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    teacher_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id"), nullable=False)
+    # 兼容旧字段；新流程以 position 为主
+    class_id: Mapped[Optional[int]] = mapped_column(BigInteger, ForeignKey("classes.id"), nullable=True)
+    # 目标岗位，如「Java后端开发工程师」
+    position: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    title: Mapped[str] = mapped_column(String(128), nullable=False)
+    file_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    file_path: Mapped[str] = mapped_column(String(512), nullable=False)
+    file_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    # 样本原文（脱敏前抽取文本，仅存档）
+    source_text: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    # 岗位通用模版正文（评分对照用）
+    parsed_text: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    key_points: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
+    is_active: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0)
+    error_message: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
+
+    teacher = relationship("User", foreign_keys=[teacher_id])
 
 
 class InterviewSession(Base, TimestampMixin):
